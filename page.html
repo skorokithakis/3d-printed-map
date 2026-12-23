@@ -125,7 +125,11 @@
       <h2>Heights</h2>
       <label>Terrain exaggeration (×) <input type="number" name="terrain_exaggeration" value="1" min="0" step="any" required></label>
       <label>Building exaggeration (×) <input type="number" name="building_exaggeration" value="1" min="0" step="any" required></label>
+      <label class="check"><input type="checkbox" id="random-floors"> Random floors where height is unknown</label>
       <label>Floors where height is unknown <input type="number" name="default_floors" value="4" min="0" step="any" required></label>
+      <label>Lowest floors <input type="number" name="lowest_floors" value="3" min="0" step="1" required></label>
+      <label>Highest floors <input type="number" name="highest_floors" value="6" min="0" step="1" required></label>
+      <label>Seed <input type="number" name="seed" value="1" min="0" step="1" required></label>
     </section>
     <section>
       <h2>Sea and coast</h2>
@@ -170,6 +174,7 @@ const form = element("settings");
 const widthInput = element("width");
 const depthInput = element("depth");
 const colouredWater = element("coloured-water");
+const randomFloors = element("random-floors");
 
 let bbox = [22.9415, 40.5711, 22.9545, 40.5809];
 let longestSide = 160;
@@ -191,10 +196,9 @@ function areaProblem() {
 
 function parameters() {
   const [west, south, east, north] = bbox;
-  const values = { west, south, east, north, size: longestSide, coloured_water: colouredWater.checked };
-  for (const input of form.querySelectorAll("input[name]")) values[input.name] = input.valueAsNumber;
+  const values = { west, south, east, north, size: longestSide, coloured_water: colouredWater.checked, random_floors: randomFloors.checked };
   // A disabled field may hold anything, and must not affect the result.
-  if (!colouredWater.checked) values.water_depth = 0.8;
+  for (const input of form.querySelectorAll("input[name]")) values[input.name] = input.disabled ? Number(input.defaultValue) : input.valueAsNumber;
   return values;
 }
 
@@ -231,9 +235,20 @@ function limitWaterDepth() {
 }
 limitWaterDepth();
 
+form.elements.seed.max = limits.maximumSeed;
+function showFloorFields() {
+  for (const name of ["default_floors", "lowest_floors", "highest_floors", "seed"]) {
+    const input = form.elements[name];
+    input.disabled = randomFloors.checked === (name === "default_floors");
+    input.closest("label").hidden = input.disabled;
+  }
+}
+showFloorFields();
+
 form.addEventListener("input", (event) => {
   form.elements.water_depth.disabled = !colouredWater.checked;
   limitWaterDepth();
+  showFloorFields();
   const edited = event.target;
   if ((edited === widthInput || edited === depthInput) && edited.valueAsNumber > 0) {
     const { width, depth } = rectangleMetres();

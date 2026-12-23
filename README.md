@@ -11,6 +11,7 @@ Pick a rectangle on a map and get a 3D-printable model of it, with the terrain, 
 - You can search for a place, then draw, move or resize the rectangle, up to 30 km on each side.
 - You set the print size in millimetres, and the page keeps the proportions of the area.
 - The terrain and the buildings each have their own exaggeration setting, because real terrain is surprisingly flat at this scale.
+- Buildings with no height data can all get the same number of floors, or a random number in a range you set, which makes for a less flat-looking city. The same seed and range give each building the same number of floors every time.
 - The sea can be a separate part in a 3MF file, for printers that can do more than one filament.
 - If your printer only does one filament, you get an STL, and the page tells you at which height to swap to another colour.
 
@@ -43,6 +44,8 @@ You can skip the page and run the generator directly:
 ```
 
 `--bbox` is west, south, east and north in degrees, and `--size` is the longest side of the print in millimetres. `./relief_map.py --help` lists the rest.
+
+For random building heights, add `--random-floors --lowest-floors 3 --highest-floors 6 --seed 1`.
 
 Downloads are kept in `cache/`, next to the script. Delete it if you want fresh data.
 

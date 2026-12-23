@@ -20,6 +20,7 @@ import manifold3d
 
 from relief_map import (
     MAXIMUM_BUILDING_SIDE_METRES,
+    MAXIMUM_SEED,
     MAXIMUM_SIDE_METRES,
     MAXIMUM_SIZE_MILLIMETRES,
     METRES_PER_DEGREE,
@@ -37,6 +38,7 @@ PAGE = Path(__file__).resolve().parent / "page.html"
 # The page takes its limits from the generator, so that the two cannot disagree.
 LIMITS = {
     "maximumSideMetres": MAXIMUM_SIDE_METRES,
+    "maximumSeed": MAXIMUM_SEED,
     "maximumSizeMillimetres": MAXIMUM_SIZE_MILLIMETRES,
     "maximumBuildingSideMetres": MAXIMUM_BUILDING_SIDE_METRES,
     "metresPerDegree": METRES_PER_DEGREE,
@@ -49,6 +51,9 @@ DIMENSIONS = (
     "terrain_exaggeration",
     "building_exaggeration",
     "default_floors",
+    "lowest_floors",
+    "highest_floors",
+    "seed",
     "sea_thickness",
     "coast_step",
     "water_depth",
@@ -64,10 +69,11 @@ def preview_mesh(solid: manifold3d.Manifold) -> dict[str, list[float] | list[int
 
 def build(parameters: dict) -> dict:
     coloured_water = bool(parameters["coloured_water"])
+    random_floors = bool(parameters["random_floors"])
     bbox = tuple(float(parameters[edge]) for edge in ("west", "south", "east", "north"))
     dimensions = {name: float(parameters[name]) for name in DIMENSIONS}
     with GENERATION:
-        relief = generate(bbox, coloured_water=coloured_water, **dimensions)
+        relief = generate(bbox, coloured_water=coloured_water, random_floors=random_floors, **dimensions)
         filename = "relief.3mf" if coloured_water else "relief.stl"
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / filename

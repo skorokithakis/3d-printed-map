@@ -6,6 +6,7 @@
 """Make a printable relief map (terrain, sea and buildings) from OpenStreetMap and AWS terrain tiles."""
 
 import argparse
+import hashlib
 import io
 import itertools
 import json
@@ -40,6 +41,8 @@ GRID_SPACING_MILLIMETRES = 1.17
 MAXIMUM_SIZE_MILLIMETRES = 500
 METRES_PER_FLOOR = 3.2
 MAXIMUM_SIDE_METRES = 30_000
+# The largest whole number that the page can hold exactly, so that it and the command line use the same seed.
+MAXIMUM_SEED = 2**53 - 1
 # Over this, buildings and piers are too small to print and too many to download.
 MAXIMUM_BUILDING_SIDE_METRES = 5_000
 METRES_PER_DEGREE = 111_195.0
@@ -239,6 +242,13 @@ def coastal_land(coast: list[list[tuple[float, float]]], domain: Polygon) -> sha
     return unary_union(pieces) if divided else None
 
 
+def random_floor_count(seed: int, element: str, lowest: int, highest: int) -> int:
+    """A number of floors that depends only on the seed and the OpenStreetMap element, such as "way/123"."""
+    # Not hash(), which gives different values for the same string in every process.
+    digest = hashlib.sha256(f"{seed}/{element}".encode()).digest()
+    return lowest + int.from_bytes(digest[:8]) % (highest - lowest + 1)
+
+
 def building_metres(tags: dict[str, str], area: float, default_floors: float) -> tuple[float, bool]:
     for key, factor in (("height", 1.0), ("building:levels", METRES_PER_FLOOR)):
         match = re.match(r"\d+(\.\d+)?", tags.get(key, ""))
@@ -248,7 +258,9 @@ def building_metres(tags: dict[str, str], area: float, default_floors: float) ->
     return (default_floors if area >= 60 else 1) * METRES_PER_FLOOR, False
 
 
-def validate(bbox: tuple[float, float, float, float], dimensions: dict[str, float], coloured_water: bool) -> None:
+def validate(
+    bbox: tuple[float, float, float, float], dimensions: dict[str, float], coloured_water: bool, random_floors: bool
+) -> None:
     west, south, east, north = bbox
     for label, value in {"west": west, "south": south, "east": east, "north": north, **dimensions}.items():
         if not math.isfinite(value):
@@ -264,9 +276,23 @@ def validate(bbox: tuple[float, float, float, float], dimensions: dict[str, floa
         raise InvalidInputError(f"The print size must be greater than zero and at most {MAXIMUM_SIZE_MILLIMETRES} mm.")
     if dimensions["sea_thickness"] < MINIMUM_SEA_MILLIMETRES:
         raise InvalidInputError(f"The sea thickness must be at least {MINIMUM_SEA_MILLIMETRES} mm.")
-    for label in ("terrain_exaggeration", "building_exaggeration", "default_floors", "coast_step"):
+    for label in ("terrain_exaggeration", "building_exaggeration", "coast_step"):
         if dimensions[label] < 0:
             raise InvalidInputError(f"{label} must not be negative.")
+    if random_floors:
+        for label, description in (
+            ("lowest_floors", "lowest number of floors"),
+            ("highest_floors", "highest number of floors"),
+            ("seed", "seed"),
+        ):
+            if dimensions[label] < 0 or dimensions[label] % 1:
+                raise InvalidInputError(f"The {description} must be a whole number, zero or more.")
+        if dimensions["lowest_floors"] > dimensions["highest_floors"]:
+            raise InvalidInputError("The lowest number of floors must not be above the highest.")
+        if dimensions["seed"] > MAXIMUM_SEED:
+            raise InvalidInputError(f"The seed must be at most {MAXIMUM_SEED}.")
+    elif dimensions["default_floors"] < 0:
+        raise InvalidInputError("default_floors must not be negative.")
     if coloured_water:
         if dimensions["water_depth"] < MINIMUM_WATER_MILLIMETRES:
             raise InvalidInputError(f"The water layer depth must be at least {MINIMUM_WATER_MILLIMETRES} mm.")
@@ -290,6 +316,10 @@ def generate(
     terrain_exaggeration: float = 1.0,
     building_exaggeration: float = 1.0,
     default_floors: float = 4,
+    random_floors: bool = False,
+    lowest_floors: int = 3,
+    highest_floors: int = 6,
+    seed: int = 1,
     sea_thickness: float = 2.0,
     coast_step: float = 0.8,
     coloured_water: bool = False,
@@ -298,18 +328,24 @@ def generate(
     """Build the relief map of a (west, south, east, north) rectangle.
 
     size is the longest side of the print; it, sea_thickness, coast_step and water_depth are in millimetres.
+    With random_floors, a building without height data gets from lowest_floors to highest_floors floors instead of
+    default_floors. Its number depends only on the seed and the building.
     Raises InvalidInputError for unusable input and requests.RequestException when a download fails.
     """
     dimensions = {
         "size": size,
         "terrain_exaggeration": terrain_exaggeration,
         "building_exaggeration": building_exaggeration,
-        "default_floors": default_floors,
         "sea_thickness": sea_thickness,
         "coast_step": coast_step,
         "water_depth": water_depth,
     }
-    validate(bbox, dimensions, coloured_water)
+    # Only the settings in use are checked, so that a leftover value in the other ones does not matter.
+    if random_floors:
+        dimensions |= {"lowest_floors": lowest_floors, "highest_floors": highest_floors, "seed": seed}
+    else:
+        dimensions["default_floors"] = default_floors
+    validate(bbox, dimensions, coloured_water, random_floors)
 
     west, south, east, north = bbox
     width, depth = rectangle_metres(bbox)
@@ -346,7 +382,7 @@ def generate(
                 if member["role"] in rings and "geometry" in member:
                     rings[member["role"]].append(LineString(project(member["geometry"])))
             outer, inner = (unary_union(list(polygonize(unary_union(rings[role])))) if rings[role] else Polygon() for role in ("outer", "inner"))
-            relation_buildings.append((outer.difference(inner), tags))
+            relation_buildings.append((outer.difference(inner), tags, f"relation/{element['id']}"))
             if not outer.is_empty:
                 assembled_outlines.update(member["ref"] for member in element["members"] if member["role"] == "outer")
             continue
@@ -356,7 +392,7 @@ def generate(
             coast.append(points)
         elif "building" in tags:
             if closed:
-                way_buildings[element["id"]] = (Polygon(points).buffer(0), tags)
+                way_buildings[element["id"]] = (Polygon(points).buffer(0), tags, f"way/{element['id']}")
         else:
             # 0.5 mm on each side is wide enough for two 0.4 mm extrusion lines.
             structures.append(Polygon(points).buffer(0) if closed else LineString(points).buffer(0.5))
@@ -397,12 +433,21 @@ def generate(
     parts = [extrude(frame, 0, sea_thickness)]
     parts.append(terrain_solid(heights, xs, ys) ^ extrude(land, 0, heights.max() + 1))
     tagged = built = 0
-    for shape, tags in buildings if building_exaggeration else []:
+    for shape, tags, identity in buildings if building_exaggeration else []:
+        # Measured before the outline is adjusted for printing, so that neither the print size nor the edge of the
+        # rectangle changes the height of a building.
+        square_metres = shape.area / scale**2
         # Buildings that touch only at a corner make a non-manifold edge. Growing them slightly makes them overlap.
         shape = shape.simplify(0.02).buffer(0.03, join_style="mitre").intersection(frame)
         if shape.area < 0.3:
             continue
-        tall, known = building_metres(tags, shape.area / scale**2, default_floors)
+        floors = default_floors
+        if random_floors:
+            floors = random_floor_count(int(seed), identity, int(lowest_floors), int(highest_floors))
+        tall, known = building_metres(tags, square_metres, floors)
+        # On a slope, the flat roof of a building with no height would still rise above the ground.
+        if tall == 0:
+            continue
         tagged += known
         built += 1
         for footprint in shapely.get_parts(shape):
@@ -507,6 +552,10 @@ def main() -> None:
     parser.add_argument("--terrain-exaggeration", type=float, default=1.0)
     parser.add_argument("--building-exaggeration", type=float, default=1.0)
     parser.add_argument("--default-floors", type=float, default=4)
+    parser.add_argument("--random-floors", action="store_true", help="random floors where the height is unknown")
+    parser.add_argument("--lowest-floors", type=int, default=3, help="with --random-floors")
+    parser.add_argument("--highest-floors", type=int, default=6, help="with --random-floors")
+    parser.add_argument("--seed", type=int, default=1, help="with --random-floors; another seed gives other floors")
     parser.add_argument("--sea-thickness", type=float, default=2.0, help="mm")
     parser.add_argument("--coast-step", type=float, default=0.8, help="mm between sea and lowest land")
     parser.add_argument("--coloured-water", action="store_true", help="write the water as a separate part of a 3MF")
