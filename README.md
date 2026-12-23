@@ -9,7 +9,7 @@ Pick a rectangle on a map and get a 3D-printable model of it, with the terrain, 
 ## What it does
 
 - You can search for a place, then draw, move or resize the rectangle, up to 30 km on each side.
-- You set the print size in millimetres, and the page keeps the proportions of the area.
+- You set the print size in millimetres, and the page keeps the proportions of the area. Untick "Keep proportions" to set the width and depth separately, which resizes the area instead.
 - The terrain and the buildings each have their own exaggeration setting, because real terrain is surprisingly flat at this scale.
 - Buildings with no height data can all get the same number of floors, or a random number in a range you set, which makes for a less flat-looking city. The same seed and range give each building the same number of floors every time.
 - The sea can be a separate part in a 3MF file, for printers that can do more than one filament.

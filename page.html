@@ -120,6 +120,7 @@
       <h2>Print size</h2>
       <label>Width (mm) <input type="number" id="width" min="1" step="any" required></label>
       <label>Depth (mm) <input type="number" id="depth" min="1" step="any" required></label>
+      <label class="check"><input type="checkbox" id="keep-proportions" checked> Keep proportions</label>
     </section>
     <section>
       <h2>Heights</h2>
@@ -173,6 +174,7 @@ const limits = JSON.parse(element("limits").textContent);
 const form = element("settings");
 const widthInput = element("width");
 const depthInput = element("depth");
+const keepProportions = element("keep-proportions");
 const colouredWater = element("coloured-water");
 const randomFloors = element("random-floors");
 
@@ -181,22 +183,26 @@ let longestSide = 160;
 let result = null;
 let busy = false;
 
-function rectangleMetres() {
-  const [west, south, east, north] = bbox;
+function rectangleMetres(bounds = bbox) {
+  const [west, south, east, north] = bounds;
   const width = (east - west) * limits.metresPerDegree * Math.cos((south + north) / 2 * Math.PI / 180);
   return { width, depth: (north - south) * limits.metresPerDegree };
 }
 
 function areaProblem() {
-  const { width, depth } = rectangleMetres();
+  // The server checks the rounded edges, and rounding can empty a tiny side or put a long one over the maximum.
+  const { west, south, east, north } = parameters();
+  const { width, depth } = rectangleMetres([west, south, east, north]);
   if (width <= 0 || depth <= 0) return "The rectangle is empty. Draw or resize it.";
   if (Math.max(width, depth) > limits.maximumSideMetres) return `Too large. Each side must be ${limits.maximumSideMetres} m or less.`;
   return "";
 }
 
 function parameters() {
-  const [west, south, east, north] = bbox;
-  const values = { west, south, east, north, size: longestSide, coloured_water: colouredWater.checked, random_floors: randomFloors.checked };
+  // Rounded only here: rounding the state itself would add up over resizes, and could collapse a tiny area.
+  // It also keeps floating point error from marking a result out of date, or putting the size over the maximum.
+  const [west, south, east, north, size] = [...bbox, longestSide].map((value) => +value.toFixed(6));
+  const values = { west, south, east, north, size, coloured_water: colouredWater.checked, random_floors: randomFloors.checked };
   // A disabled field may hold anything, and must not affect the result.
   for (const input of form.querySelectorAll("input[name]")) values[input.name] = input.disabled ? Number(input.defaultValue) : input.valueAsNumber;
   return values;
@@ -208,6 +214,32 @@ function showPrintSize(edited) {
   if (longest <= 0) return;
   if (edited !== widthInput) widthInput.value = +(longestSide * width / longest).toFixed(1);
   if (edited !== depthInput) depthInput.value = +(longestSide * depth / longest).toFixed(1);
+}
+
+function boundsAround(latitude, longitude, width, depth) {
+  const halfDepth = depth / limits.metresPerDegree / 2;
+  const halfWidth = width / (limits.metresPerDegree * Math.cos(latitude * Math.PI / 180)) / 2;
+  return L.latLngBounds([latitude - halfDepth, longitude - halfWidth], [latitude + halfDepth, longitude + halfWidth]);
+}
+
+function scalePrint(edited) {
+  const { width, depth } = rectangleMetres();
+  const side = edited === widthInput ? width : depth;
+  if (!(edited.valueAsNumber > 0) || side <= 0) return;
+  longestSide = edited.valueAsNumber * Math.max(width, depth) / side;
+  showPrintSize(edited);
+}
+
+function resizeArea(edited) {
+  const { width, depth } = rectangleMetres();
+  if (!edited.validity.valid || width <= 0 || depth <= 0) return;
+  const scale = longestSide / Math.max(width, depth);
+  const sides = [width, depth];
+  const axis = edited === widthInput ? 0 : 1;
+  sides[axis] = edited.valueAsNumber / scale;
+  longestSide = Math.max(edited.valueAsNumber, scale * sides[1 - axis]);
+  const [west, south, east, north] = bbox;
+  placeRectangle(boundsAround((south + north) / 2, (west + east) / 2, ...sides));
 }
 
 function refresh() {
@@ -250,14 +282,7 @@ form.addEventListener("input", (event) => {
   limitWaterDepth();
   showFloorFields();
   const edited = event.target;
-  if ((edited === widthInput || edited === depthInput) && edited.valueAsNumber > 0) {
-    const { width, depth } = rectangleMetres();
-    const side = edited === widthInput ? width : depth;
-    if (side > 0) {
-      longestSide = edited.valueAsNumber * Math.max(width, depth) / side;
-      showPrintSize(edited);
-    }
-  }
+  if (edited === widthInput || edited === depthInput) (keepProportions.checked ? scalePrint : resizeArea)(edited);
   clearError();
   refresh();
 });
@@ -282,11 +307,15 @@ const corners = [
 ];
 const mover = handle("move", "Drag to move");
 
-function setRectangle(bounds, dragged) {
-  bbox = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map((edge) => +edge.toFixed(6));
+function placeRectangle(bounds, dragged) {
+  bbox = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()];
   rectangle.setBounds(bounds);
   for (const { marker, at } of corners) if (marker !== dragged) marker.setLatLng(at(bounds));
   if (mover !== dragged) mover.setLatLng(bounds.getCenter());
+}
+
+function setRectangle(bounds, dragged) {
+  placeRectangle(bounds, dragged);
   showPrintSize();
   clearError();
   refresh();
@@ -346,10 +375,8 @@ container.addEventListener("pointerup", (event) => {
 element("move-here").addEventListener("click", () => {
   const { width, depth } = rectangleMetres();
   const { lat, lng } = map.getCenter().wrap();
-  const latitude = depth / limits.metresPerDegree / 2;
-  const longitude = width / (limits.metresPerDegree * Math.cos(lat * Math.PI / 180)) / 2;
   setDrawing(false);
-  setRectangle(L.latLngBounds([lat - latitude, lng - longitude], [lat + latitude, lng + longitude]));
+  setRectangle(boundsAround(lat, lng, width, depth));
 });
 
 // The usage policy of the public server allows one request a second, and asks clients not to repeat a query.
