@@ -86,3 +86,7 @@ Buildings, coastline and piers come from the [Overpass API](https://overpass-api
 ### Place search
 
 [Nominatim](https://nominatim.org/), with OpenStreetMap data (ODbL). The page uses the public server, whose [usage policy](https://operations.osmfoundation.org/policies/nominatim/) allows at most one request a second for the whole application, forbids search as you type and bulk searches, and requires attribution. The page waits between its own searches, but separate tabs and devices do not coordinate.
+
+## Licence
+
+The code is under the [GNU AGPL, version 3](LICENSE). The map and elevation data have their own licences, listed above.
