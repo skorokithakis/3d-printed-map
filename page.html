@@ -321,10 +321,33 @@ function setRectangle(bounds, dragged) {
   refresh();
 }
 
+// Measured in metres, because equal steps in degrees change the shape as the middle of the rectangle moves north or south.
+function proportionalCorner(opposite, pointer, { width, depth }) {
+  const pointed = L.latLngBounds(opposite, pointer);
+  const dragged = rectangleMetres([pointed.getWest(), pointed.getSouth(), pointed.getEast(), pointed.getNorth()]);
+  const factor = Math.max(dragged.width / width, dragged.depth / depth);
+  const north = pointer.lat < opposite.lat ? -1 : 1;
+  const east = pointer.lng < opposite.lng ? -1 : 1;
+  const latitude = opposite.lat + north * factor * depth / limits.metresPerDegree;
+  const metresPerLongitude = limits.metresPerDegree * Math.cos((opposite.lat + latitude) / 2 * Math.PI / 180);
+  return L.latLng(latitude, opposite.lng + east * factor * width / metresPerLongitude);
+}
+
 corners.forEach(({ marker }, index) => {
   let opposite;
-  marker.on("dragstart", () => { opposite = corners[(index + 2) % 4].at(rectangle.getBounds()); });
-  marker.on("drag", () => setRectangle(L.latLngBounds(marker.getLatLng(), opposite), marker));
+  let sides;
+  marker.on("dragstart", () => {
+    opposite = corners[(index + 2) % 4].at(rectangle.getBounds());
+    sides = rectangleMetres();
+  });
+  marker.on("drag", () => {
+    // An empty rectangle has no proportions to keep.
+    if (keepProportions.checked && sides.width > 0 && sides.depth > 0) {
+      // The handle has to stay on the corner, which is not always under the pointer.
+      marker.setLatLng(proportionalCorner(opposite, marker.getLatLng(), sides));
+    }
+    setRectangle(L.latLngBounds(marker.getLatLng(), opposite), marker);
+  });
   marker.on("dragend", () => setRectangle(rectangle.getBounds()));
 });
 
