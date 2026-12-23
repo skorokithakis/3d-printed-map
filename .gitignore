@@ -1,0 +1,5 @@
+cache/
+.tickets/
+__pycache__/
+*.stl
+*.3mf

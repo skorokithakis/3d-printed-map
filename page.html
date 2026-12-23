@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relief map</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin=""></script>
+<script type="importmap">
+{"imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+}}
+</script>
+<style>
+  :root {
+    --text: #1c2024;
+    --muted: #5b636b;
+    --line: #d5d9de;
+    --surface: #eef0f2;
+    --accent: #1f5c99;
+    --error: #a4262c;
+    --space: 16px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; color: var(--text); }
+  h1 { margin: 0; padding: 12px var(--space); font-size: 18px; border-bottom: 1px solid var(--line); }
+  h2 { margin: 0 0 8px; font-size: 15px; }
+  main { display: grid; grid-template-areas: "map" "settings" "result"; }
+  #map { grid-area: map; height: 60vh; isolation: isolate; }
+  #sidebar { grid-area: settings; padding: var(--space); }
+  #result { grid-area: result; display: flex; flex-direction: column; min-width: 0; }
+  @media (min-width: 700px) {
+    main { grid-template-columns: 330px 1fr; grid-template-areas: "settings map" "settings result"; align-items: start; }
+    #sidebar { border-right: 1px solid var(--line); align-self: stretch; }
+  }
+  /* The columns scroll on their own, so that a long sidebar does not scroll the map and preview out of sight. */
+  @media (min-width: 1100px) {
+    body { height: 100vh; display: flex; flex-direction: column; }
+    main { flex: 1; min-height: 0; grid-template-columns: 330px 1fr 1fr; grid-template-rows: minmax(0, 1fr); grid-template-areas: "settings map result"; align-items: stretch; }
+    #map { height: auto; }
+    #sidebar, #result { overflow-y: auto; }
+    #result { border-left: 1px solid var(--line); }
+  }
+
+  section + section, #search + form { margin-top: var(--space); padding-top: var(--space); border-top: 1px solid var(--line); }
+  label { display: grid; grid-template-columns: 1fr 76px; gap: 8px; align-items: center; margin-top: 8px; }
+  label.check { display: flex; }
+  input[type="number"], input[type="search"] { width: 100%; padding: 4px 6px; font: inherit; color: inherit; border: 1px solid #8b939b; border-radius: 3px; }
+  input:disabled { opacity: 0.45; }
+  input:user-invalid { border-color: var(--error); }
+  label:has(input:disabled) { color: var(--muted); }
+  p { margin: 8px 0 0; }
+  button { padding: 7px 12px; font: inherit; color: var(--text); background: #fff; border: 1px solid #8b939b; border-radius: 3px; cursor: pointer; }
+  button.primary { width: 100%; color: #fff; background: var(--accent); border-color: var(--accent); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .error { color: var(--error); }
+  #settings .actions { margin-top: var(--space); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .row input[type="search"] { flex: 1; width: auto; min-width: 0; }
+  /* Buttons that do not fit side by side stack at full width, without wrapping their labels. */
+  #area-buttons button { flex: 1 0 auto; }
+  #places { margin: 8px 0 0; padding: 0; list-style: none; }
+  #places li + li { margin-top: 4px; }
+  #places button { width: 100%; text-align: left; }
+  .note { color: var(--muted); font-size: 13px; }
+  .note a { color: inherit; }
+
+  .drawing { cursor: crosshair; touch-action: none !important; user-select: none; }
+  .drawing .leaflet-interactive { cursor: crosshair; }
+  .handle::after { content: ""; position: absolute; inset: 5px; background: #fff; border: 2px solid var(--accent); }
+  .handle.corner { cursor: nwse-resize; }
+  .handle.corner.rising { cursor: nesw-resize; }
+  .handle.move { cursor: move; }
+  .handle.move::after { border-radius: 50%; background: var(--accent); border-color: #fff; }
+
+  #preview { position: relative; flex: none; height: min(60vh, 560px); min-height: 320px; background: var(--surface); }
+  #preview canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+  .overlay { position: absolute; z-index: 1; margin: 0; padding: 6px 10px; background: #fff; border: 1px solid var(--line); border-radius: 3px; }
+  #empty { inset: 50% auto auto 50%; transform: translate(-50%, -50%); white-space: nowrap; }
+  #outdated { inset: var(--space) auto auto var(--space); }
+  #preview.stale canvas { opacity: 0.35; }
+  #details { padding: var(--space); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px var(--space); margin: 0 0 var(--space); }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Relief map</h1>
+<main>
+  <div id="map"></div>
+
+  <div id="sidebar">
+  <form id="search">
+    <h2>Find a place</h2>
+    <div class="row">
+      <input type="search" id="query" aria-label="Place name or address" required>
+      <button type="submit" id="search-button">Search</button>
+    </div>
+    <p id="search-status" role="status"></p>
+    <ul id="places"></ul>
+    <p class="note">Search by Nominatim. Data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</p>
+  </form>
+
+  <form id="settings">
+    <section>
+      <h2>Area</h2>
+      <div class="row" id="area-buttons">
+        <button type="button" id="draw">Draw rectangle</button>
+        <button type="button" id="move-here">Move rectangle here</button>
+      </div>
+      <p id="area"></p>
+      <p id="area-problem" class="error" role="alert" hidden></p>
+      <p id="area-notice" hidden></p>
+    </section>
+    <section>
+      <h2>Print size</h2>
+      <label>Width (mm) <input type="number" id="width" min="1" step="any" required></label>
+      <label>Depth (mm) <input type="number" id="depth" min="1" step="any" required></label>
+    </section>
+    <section>
+      <h2>Heights</h2>
+      <label>Terrain exaggeration (×) <input type="number" name="terrain_exaggeration" value="1" min="0" step="any" required></label>
+      <label>Building exaggeration (×) <input type="number" name="building_exaggeration" value="1" min="0" step="any" required></label>
+      <label>Floors where height is unknown <input type="number" name="default_floors" value="4" min="0" step="any" required></label>
+    </section>
+    <section>
+      <h2>Sea and coast</h2>
+      <label>Sea thickness (mm) <input type="number" name="sea_thickness" value="2" step="any" required></label>
+      <label>Coast step (mm) <input type="number" name="coast_step" value="0.8" min="0" step="any" required></label>
+      <label class="check"><input type="checkbox" id="coloured-water"> Coloured water (3MF file)</label>
+      <label>Water layer depth (mm) <input type="number" name="water_depth" value="0.8" step="any" required disabled></label>
+    </section>
+    <div class="actions">
+      <button type="submit" class="primary" id="generate">Generate</button>
+      <p id="status" role="status"></p>
+    </div>
+  </form>
+  </div>
+
+  <div id="result">
+    <div id="preview">
+      <p class="overlay" id="empty">No preview yet</p>
+      <p class="overlay" id="outdated" hidden>Out of date. Generate again.</p>
+    </div>
+    <div id="details" hidden>
+      <dl>
+        <dt>Size</dt><dd id="result-size"></dd>
+        <dt>Scale</dt><dd id="result-scale"></dd>
+        <dt>Buildings</dt><dd id="result-buildings"></dd>
+        <dt id="filament-term">Filament change</dt><dd id="result-filament"></dd>
+      </dl>
+      <button type="button" class="primary" id="download">Download</button>
+    </div>
+  </div>
+</main>
+
+<script type="application/json" id="limits">__LIMITS__</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const NOMINATIM_SEARCH = "https://nominatim.openstreetmap.org/search";
+const element = (id) => document.getElementById(id);
+const limits = JSON.parse(element("limits").textContent);
+const form = element("settings");
+const widthInput = element("width");
+const depthInput = element("depth");
+const colouredWater = element("coloured-water");
+
+let bbox = [22.9415, 40.5711, 22.9545, 40.5809];
+let longestSide = 160;
+let result = null;
+let busy = false;
+
+function rectangleMetres() {
+  const [west, south, east, north] = bbox;
+  const width = (east - west) * limits.metresPerDegree * Math.cos((south + north) / 2 * Math.PI / 180);
+  return { width, depth: (north - south) * limits.metresPerDegree };
+}
+
+function areaProblem() {
+  const { width, depth } = rectangleMetres();
+  if (width <= 0 || depth <= 0) return "The rectangle is empty. Draw or resize it.";
+  if (Math.max(width, depth) > limits.maximumSideMetres) return `Too large. Each side must be ${limits.maximumSideMetres} m or less.`;
+  return "";
+}
+
+function parameters() {
+  const [west, south, east, north] = bbox;
+  const values = { west, south, east, north, size: longestSide, coloured_water: colouredWater.checked };
+  for (const input of form.querySelectorAll("input[name]")) values[input.name] = input.valueAsNumber;
+  // A disabled field may hold anything, and must not affect the result.
+  if (!colouredWater.checked) values.water_depth = 0.8;
+  return values;
+}
+
+function showPrintSize(edited) {
+  const { width, depth } = rectangleMetres();
+  const longest = Math.max(width, depth);
+  if (longest <= 0) return;
+  if (edited !== widthInput) widthInput.value = +(longestSide * width / longest).toFixed(1);
+  if (edited !== depthInput) depthInput.value = +(longestSide * depth / longest).toFixed(1);
+}
+
+function refresh() {
+  const problem = areaProblem();
+  const { width, depth } = rectangleMetres();
+  element("area").textContent = `${Math.round(width)} × ${Math.round(depth)} m`;
+  element("area-problem").textContent = problem;
+  element("area-problem").hidden = !problem;
+  element("area-notice").textContent = `Buildings and piers are left out when a side is over ${limits.maximumBuildingSideMetres} m.`;
+  element("area-notice").hidden = Boolean(problem) || Math.max(width, depth) <= limits.maximumBuildingSideMetres;
+  element("generate").disabled = busy || Boolean(problem);
+
+  const stale = result !== null && (!form.checkValidity() || JSON.stringify(parameters()) !== result.key);
+  element("preview").classList.toggle("stale", stale);
+  element("outdated").hidden = !stale;
+  element("download").disabled = stale;
+}
+
+element("width").max = element("depth").max = limits.maximumSizeMillimetres;
+form.elements.sea_thickness.min = limits.minimumSeaMillimetres;
+form.elements.water_depth.min = limits.minimumWaterMillimetres;
+function limitWaterDepth() {
+  // Some base has to remain under the water layer.
+  form.elements.water_depth.max = +(form.elements.sea_thickness.valueAsNumber - limits.minimumBaseMillimetres).toFixed(6);
+}
+limitWaterDepth();
+
+form.addEventListener("input", (event) => {
+  form.elements.water_depth.disabled = !colouredWater.checked;
+  limitWaterDepth();
+  const edited = event.target;
+  if ((edited === widthInput || edited === depthInput) && edited.valueAsNumber > 0) {
+    const { width, depth } = rectangleMetres();
+    const side = edited === widthInput ? width : depth;
+    if (side > 0) {
+      longestSide = edited.valueAsNumber * Math.max(width, depth) / side;
+      showPrintSize(edited);
+    }
+  }
+  clearError();
+  refresh();
+});
+
+const map = L.map("map");
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+}).addTo(map);
+const rectangle = L.rectangle([[bbox[1], bbox[0]], [bbox[3], bbox[2]]], { color: "#1f5c99", weight: 2, interactive: false }).addTo(map);
+map.fitBounds(rectangle.getBounds(), { padding: [30, 30] });
+
+function handle(className, title) {
+  const icon = L.divIcon({ className: `handle ${className}`, iconSize: [22, 22] });
+  return L.marker(rectangle.getBounds().getCenter(), { icon, title, draggable: true }).addTo(map);
+}
+const corners = [
+  { marker: handle("corner rising", "Drag to resize"), at: (bounds) => bounds.getSouthWest() },
+  { marker: handle("corner", "Drag to resize"), at: (bounds) => bounds.getSouthEast() },
+  { marker: handle("corner rising", "Drag to resize"), at: (bounds) => bounds.getNorthEast() },
+  { marker: handle("corner", "Drag to resize"), at: (bounds) => bounds.getNorthWest() },
+];
+const mover = handle("move", "Drag to move");
+
+function setRectangle(bounds, dragged) {
+  bbox = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map((edge) => +edge.toFixed(6));
+  rectangle.setBounds(bounds);
+  for (const { marker, at } of corners) if (marker !== dragged) marker.setLatLng(at(bounds));
+  if (mover !== dragged) mover.setLatLng(bounds.getCenter());
+  showPrintSize();
+  clearError();
+  refresh();
+}
+
+corners.forEach(({ marker }, index) => {
+  let opposite;
+  marker.on("dragstart", () => { opposite = corners[(index + 2) % 4].at(rectangle.getBounds()); });
+  marker.on("drag", () => setRectangle(L.latLngBounds(marker.getLatLng(), opposite), marker));
+  marker.on("dragend", () => setRectangle(rectangle.getBounds()));
+});
+
+let moveStart;
+mover.on("dragstart", () => { moveStart = { bounds: rectangle.getBounds(), position: rectangle.getBounds().getCenter() }; });
+mover.on("drag", () => {
+  const latitude = mover.getLatLng().lat - moveStart.position.lat;
+  const longitude = mover.getLatLng().lng - moveStart.position.lng;
+  const shift = (corner) => [corner.lat + latitude, corner.lng + longitude];
+  const { bounds } = moveStart;
+  setRectangle(L.latLngBounds(shift(bounds.getSouthWest()), shift(bounds.getNorthEast())), mover);
+});
+mover.on("dragend", () => setRectangle(rectangle.getBounds()));
+
+const container = map.getContainer();
+let drawing = false;
+let anchor = null;
+
+function setDrawing(active) {
+  drawing = active;
+  anchor = null;
+  container.classList.toggle("drawing", active);
+  map.dragging[active ? "disable" : "enable"]();
+  for (const marker of [...corners.map((corner) => corner.marker), mover]) marker.setOpacity(active ? 0 : 1);
+  container.querySelectorAll(".handle").forEach((icon) => { icon.style.pointerEvents = active ? "none" : ""; });
+  element("draw").textContent = active ? "Cancel drawing" : "Draw rectangle";
+}
+
+element("draw").addEventListener("click", () => setDrawing(!drawing));
+document.addEventListener("keydown", (event) => { if (drawing && event.key === "Escape") setDrawing(false); });
+container.addEventListener("pointerdown", (event) => {
+  if (!drawing || !event.isPrimary || event.button !== 0 || event.target.closest(".leaflet-control")) return;
+  container.setPointerCapture(event.pointerId);
+  anchor = { x: event.clientX, y: event.clientY, latlng: map.mouseEventToLatLng(event) };
+});
+function drawTo(event) {
+  // A click or a jitter must not replace the rectangle with a tiny one.
+  if (!anchor || Math.hypot(event.clientX - anchor.x, event.clientY - anchor.y) < 8) return false;
+  setRectangle(L.latLngBounds(anchor.latlng, map.mouseEventToLatLng(event)));
+  return true;
+}
+container.addEventListener("pointermove", drawTo);
+container.addEventListener("pointerup", (event) => {
+  if (drawTo(event)) setDrawing(false);
+  anchor = null;
+});
+
+element("move-here").addEventListener("click", () => {
+  const { width, depth } = rectangleMetres();
+  const { lat, lng } = map.getCenter().wrap();
+  const latitude = depth / limits.metresPerDegree / 2;
+  const longitude = width / (limits.metresPerDegree * Math.cos(lat * Math.PI / 180)) / 2;
+  setDrawing(false);
+  setRectangle(L.latLngBounds([lat - latitude, lng - longitude], [lat + latitude, lng + longitude]));
+});
+
+// The usage policy of the public server allows one request a second, and asks clients not to repeat a query.
+const searches = new Map();
+let lastSearch = 0;
+
+async function findPlaces(query) {
+  if (!searches.has(query)) {
+    // The delay must not be negative: browsers wrap a large negative number into a long wait.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, lastSearch + 1000 - Date.now())));
+    lastSearch = Date.now();
+    const response = await fetch(`${NOMINATIM_SEARCH}?${new URLSearchParams({ q: query, format: "jsonv2", limit: "5" })}`);
+    if (!response.ok) throw new Error(`Search failed with status ${response.status}`);
+    searches.set(query, await response.json());
+  }
+  return searches.get(query);
+}
+
+function showPlace(place) {
+  const [south, north, west, east] = place.boundingbox.map(Number);
+  map.fitBounds([[south, west], [north, east]], { maxZoom: 16 });
+  element("map").scrollIntoView({ block: "nearest" });
+}
+
+function showSearchStatus(message, isError = false) {
+  element("search-status").textContent = message;
+  element("search-status").classList.toggle("error", isError);
+}
+
+element("search").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const query = element("query").value.trim();
+  if (!query) return;
+  element("search-button").disabled = true;
+  element("places").replaceChildren();
+  showSearchStatus("Searching.");
+  try {
+    const places = await findPlaces(query);
+    for (const place of places) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = place.display_name;
+      button.addEventListener("click", () => showPlace(place));
+      const item = document.createElement("li");
+      item.append(button);
+      element("places").append(item);
+    }
+    showSearchStatus(places.length ? "" : "No places found.");
+  } catch (error) {
+    showSearchStatus("Search failed. Check the connection and try again.", true);
+    throw error;
+  } finally {
+    element("search-button").disabled = false;
+  }
+});
+
+const preview = element("preview");
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.localClippingEnabled = true;
+preview.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, 1, 1, 10000);
+camera.up.set(0, 0, 1);
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(-1, -0.5, 1);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 1.4), sun);
+const model = new THREE.Group();
+scene.add(model);
+const controls = new OrbitControls(camera, renderer.domElement);
+const render = () => renderer.render(scene, camera);
+controls.addEventListener("change", render);
+new ResizeObserver(() => {
+  renderer.setSize(preview.clientWidth, preview.clientHeight, false);
+  camera.aspect = preview.clientWidth / preview.clientHeight;
+  camera.updateProjectionMatrix();
+  render();
+}).observe(preview);
+
+const LAND_COLOR = "#c8b89a";
+const WATER_COLOR = "#2f6fb0";
+
+function addMesh(geometry, color, clippingPlanes = []) {
+  model.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, flatShading: true, clippingPlanes })));
+}
+
+function partGeometry(part) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(part.vertices, 3));
+  geometry.setIndex(part.faces);
+  return geometry;
+}
+
+// With a filament change height, one solid is shown as it prints: the first filament up to that height.
+function showModel(land, water, size, filamentChange) {
+  for (const mesh of model.children) {
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }
+  model.clear();
+  if (filamentChange === null) {
+    addMesh(partGeometry(land), LAND_COLOR);
+    if (water) addMesh(partGeometry(water), WATER_COLOR);
+  } else {
+    // Slightly above the change height, so that the sea surface itself counts as the first filament.
+    const height = filamentChange + 0.01;
+    const geometry = partGeometry(land);
+    addMesh(geometry, WATER_COLOR, [new THREE.Plane(new THREE.Vector3(0, 0, -1), height)]);
+    addMesh(geometry, LAND_COLOR, [new THREE.Plane(new THREE.Vector3(0, 0, 1), -height)]);
+  }
+  const [width, depth] = size;
+  // Far enough to fit the model in a preview that is narrower than it is tall.
+  const distance = Math.max(width, depth) * 2.1 / Math.min(1, camera.aspect);
+  camera.near = distance / 100;
+  camera.far = distance * 10;
+  camera.updateProjectionMatrix();
+  controls.target.set(width / 2, depth / 2, 0);
+  camera.position.set(width / 2, depth / 2 - distance * 0.6, distance * 0.8);
+  controls.update();
+  render();
+}
+
+function showResult(data, sent) {
+  result = { key: JSON.stringify(sent), filename: data.filename, file: data.file };
+  const statistics = data.statistics;
+  element("result-size").textContent = `${statistics.size_millimetres.map((side) => side.toFixed(1)).join(" × ")} mm`;
+  element("result-scale").textContent = `1:${Math.round(statistics.scale_denominator)}`;
+  element("result-buildings").textContent = statistics.buildings_included
+    ? `${statistics.buildings}, ${statistics.buildings_with_height} with height data`
+    : `Left out: a side is over ${limits.maximumBuildingSideMetres} m`;
+  const needsFilamentChange = !sent.coloured_water && statistics.has_sea;
+  element("filament-term").hidden = element("result-filament").hidden = !needsFilamentChange;
+  element("result-filament").textContent = `At ${+statistics.sea_surface_millimetres.toFixed(2)} mm height`;
+  element("download").textContent = `Download ${data.filename.split(".").pop().toUpperCase()}`;
+  element("details").hidden = false;
+  element("empty").hidden = true;
+  showModel(data.land, data.water, statistics.size_millimetres, needsFilamentChange ? statistics.sea_surface_millimetres : null);
+}
+
+element("download").addEventListener("click", () => {
+  const bytes = Uint8Array.from(atob(result.file), (character) => character.charCodeAt(0));
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([bytes]));
+  link.download = result.filename;
+  link.click();
+  URL.revokeObjectURL(link.href);
+});
+
+function showStatus(message, isError = false) {
+  element("status").textContent = message;
+  element("status").classList.toggle("error", isError);
+}
+
+// An error describes the last attempt, not the fields as they are after a change.
+function clearError() {
+  if (!busy) showStatus("");
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy || areaProblem()) return;
+  const sent = parameters();
+  busy = true;
+  refresh();
+  const started = Date.now();
+  const progress = () => {
+    const seconds = Math.round((Date.now() - started) / 1000);
+    const slow = seconds >= 10 ? " A busy OpenStreetMap server can take several minutes." : "";
+    showStatus(`Generating, ${seconds} s.${slow}`);
+  };
+  progress();
+  const timer = setInterval(progress, 1000);
+  try {
+    const response = await fetch("/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sent) });
+    const data = await response.json();
+    if (response.ok) {
+      showResult(data, sent);
+      showStatus("");
+    } else {
+      showStatus(data.error, true);
+    }
+  } catch (error) {
+    showStatus("Could not get a result from server.py. Check that it is still running.", true);
+    throw error;
+  } finally {
+    clearInterval(timer);
+    busy = false;
+    refresh();
+  }
+});
+
+setRectangle(rectangle.getBounds());
+</script>
+</body>
+</html>
