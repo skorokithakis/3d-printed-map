@@ -1,26 +1,64 @@
-# Relief map
+# 3D-printed map
 
-Makes a 3D printable relief map of a rectangle on a map: terrain, sea and buildings. You get an STL file, or a 3MF file with the water as a separate part so that it can be printed in another colour.
+[![Model of the Aretsou marina in Kalamaria, with the sea in blue](images/kalamaria.jpg)](images/kalamaria.jpg)
+
+Pick a rectangle on a map and get a 3D-printable model of it, with the terrain, the sea and the buildings. I wanted a relief map of a small part of Kalamaria to print, and this makes one of pretty much anywhere else too.
+
+[![The page, with a rectangle selected on the map and a preview of the model](images/page.png)](images/page.png)
+
+## What it does
+
+- You can search for a place, then draw, move or resize the rectangle, up to 30 km on each side.
+- You set the print size in millimetres, and the page keeps the proportions of the area.
+- The terrain and the buildings each have their own exaggeration setting, because real terrain is surprisingly flat at this scale.
+- The sea can be a separate part in a 3MF file, for printers that can do more than one filament.
+- If your printer only does one filament, you get an STL, and the page tells you at which height to swap to another colour.
+
+Inland areas work as well. This is Lycabettus, in Athens:
+
+[![Model of Lycabettus hill and the streets around it](images/lycabettus.jpg)](images/lycabettus.jpg)
+
+Both pictures are renders of the generated files. I haven't printed one yet.
 
 ## Running it
 
-You need [uv](https://docs.astral.sh/uv/) and an internet connection. uv installs the Python dependencies.
+You need [uv](https://docs.astral.sh/uv/) and an internet connection. uv installs everything else the first time you run it.
 
 ```sh
+git clone https://github.com/skorokithakis/3d-printed-map.git
+cd 3d-printed-map
 ./server.py
 ```
 
-Then open http://127.0.0.1:8655/. `--port` changes the port. `--host 0.0.0.0` lets other devices on the network open the page; there is no password.
+Then open http://127.0.0.1:8655/, select an area and press "Generate". It usually takes a few seconds, but the public OpenStreetMap server is often busy, and then it can take a minute or more.
+
+Use `--port` to change the port, and `--host 0.0.0.0` to open the page from other devices on your network. There's no password, so don't put it on the internet like that.
 
 ## Command line
+
+You can skip the page and run the generator directly:
 
 ```sh
 ./relief_map.py --bbox 22.9415 40.5711 22.9545 40.5809 --size 160 --coloured-water --output kalamaria.3mf
 ```
 
-`--bbox` is west, south, east and north in degrees. `--size` is the longest side of the print in millimetres. `./relief_map.py --help` lists the other options.
+`--bbox` is west, south, east and north in degrees, and `--size` is the longest side of the print in millimetres. `./relief_map.py --help` lists the rest.
 
-Downloads are kept in `cache/` next to the script. Delete it to fetch fresh data.
+Downloads are kept in `cache/`, next to the script. Delete it if you want fresh data.
+
+## Tips
+
+- About 1 km on each side works well for a 160 mm print. The buildings get very small above that, and they're left out completely over 5 km.
+- For large areas, set the terrain exaggeration to 3 or more. A 29 km area around Thessaloniki is only 5.8 mm tall without it.
+
+## Limitations
+
+- Most building heights are guesses. OpenStreetMap rarely has them (12 out of 1173 buildings in the picture at the top), so the rest get the number of floors you choose.
+- The elevation data has about one sample every 30 m, so small or steep features get smoothed away. The rock pillars at Meteora don't show up at all.
+- Only the sea counts as water. Lakes and rivers are printed as land.
+- Ground below sea level, such as Death Valley, is refused when there's no coastline nearby, because it looks the same as sea in the data.
+- The longest side of the print can be at most 500 mm, and the area can't cross the 180° meridian.
+- I've only tested the page in Chromium, and I haven't tried the files in a slicer yet.
 
 ## Data sources
 
@@ -48,15 +86,3 @@ Buildings, coastline and piers come from the [Overpass API](https://overpass-api
 ### Place search
 
 [Nominatim](https://nominatim.org/), with OpenStreetMap data (ODbL). The page uses the public server, whose [usage policy](https://operations.osmfoundation.org/policies/nominatim/) allows at most one request a second for the whole application, forbids search as you type and bulk searches, and requires attribution. The page waits between its own searches, but separate tabs and devices do not coordinate.
-
-## Limits
-
-- Most building heights are guesses. Few buildings in OpenStreetMap record a height or a number of floors, and the rest get the default you choose.
-- Each side of the rectangle can be at most 30 km. Over 5 km, buildings and piers are left out.
-- The longest side of the print can be at most 500 mm.
-- A rectangle cannot cross the 180° meridian.
-- Ground below sea level, such as Death Valley, is refused when there is no coastline nearby, because it looks the same as sea in the data.
-- Very small buildings are left out, more of them as the area grows.
-- Sea comes from the OpenStreetMap coastline. Lakes and rivers are printed as land.
-- The page has been tested in Chromium only.
-- The output has not been tested in a slicer.
